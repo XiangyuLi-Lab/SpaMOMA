@@ -21,6 +21,8 @@ from SpaMOMA.romatch.utils.kde import kde
 from SpaMOMA.romatch.models.encoders import CNNandDinov2
 
 class ConvRefiner(nn.Module):
+    sample_features = staticmethod(F.grid_sample)
+
     def __init__(
         self,
         in_dim=6,
@@ -129,7 +131,7 @@ class ConvRefiner(nn.Module):
         with torch.autocast(
             autocast_device, enabled=autocast_enabled, dtype=autocast_dtype
         ):
-            x_hat = F.grid_sample(
+            x_hat = self.sample_features(
                 y, warp.permute(0, 2, 3, 1), align_corners=False, mode=self.sample_mode
             )
             if self.has_displacement_emb:
@@ -295,17 +297,17 @@ class GP(nn.Module):
         b, d, h2, w2 = f.shape
         x, y, f = self.reshape(x.float()), self.reshape(y.float()), self.reshape(f)
         # K_xx = self.K(x, x)
-        K_yy = self.K(y, y)
-        K_xy = self.K(x, y)
-        K_yx = K_xy.permute(0, 2, 1)
-        sigma_noise = self.sigma_noise * torch.eye(h2 * w2, device=x.device)[None, :, :]
-        if self.training:
-            K_yy_inv = torch.linalg.inv(K_yy + sigma_noise)
-            mu_x = K_xy.matmul(K_yy_inv.matmul(f))
-        else:
-            # faster inference, possibly also useful for training
-            L_t = torch.linalg.cholesky(K_yy + sigma_noise)
-            pos_emb = torch.cholesky_solve(f.reshape(b, h2 * w2, d), L_t, upper=False)
+        # These positive-definite kernel systems are solved in FP32 even when
+        # the surrounding decoder uses autocast. Avoid an explicit inverse in
+        # training; Cholesky is both differentiable and less memory intensive.
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            K_yy = self.K(y.float(), y.float())
+            K_xy = self.K(x.float(), y.float())
+            noise = self.sigma_noise * torch.eye(
+                h2 * w2, device=x.device, dtype=K_yy.dtype,
+            )[None]
+            L_t = torch.linalg.cholesky(K_yy + noise)
+            pos_emb = torch.cholesky_solve(f.float(), L_t, upper=False)
             mu_x = K_xy @ pos_emb
         mu_x = rearrange(mu_x, "b (h w) d -> b d h w", h=h1, w=w1)
 
@@ -402,13 +404,20 @@ class Decoder(nn.Module):
         flow=None,
         certainty=None,
         scale_factor=1,
+        global_training_logits_only=False,
     ):
         coarse_scales = self.embedding_decoder.scales()
+        if global_training_logits_only and (
+            not self.training or upsample or coarse_scales != [16] or
+            not self.embedding_decoder.is_classifier or int(self.scales[0]) != 16
+        ):
+            raise ValueError("The training path requires the scale-16 training classifier")
         all_scales = self.scales if not upsample else ["8", "4", "2", "1"]
         sizes = {scale: f1[scale].shape[-2:] for scale in f1}
-        h, w = sizes[1]
-        b = f1[1].shape[0]
-        device = f1[1].device
+        input_scale = 16 if global_training_logits_only else 1
+        h, w = sizes[input_scale]
+        b = f1[input_scale].shape[0]
+        device = f1[input_scale].device
         coarsest_scale = int(all_scales[0])
         old_stuff = torch.zeros(
             b,
@@ -440,7 +449,7 @@ class Decoder(nn.Module):
             f1_s, f2_s = f1[ins], f2[ins]
             if new_scale in self.proj:
                 autocast_device, autocast_enabled, autocast_dtype = get_autocast_params(
-                    f1_s.device, str(f1_s) == "cuda", self.amp_dtype
+                    f1_s.device, f1_s.device.type == "cuda", self.amp_dtype
                 )
                 with torch.autocast(
                     autocast_device, enabled=autocast_enabled, dtype=autocast_dtype
@@ -458,6 +467,8 @@ class Decoder(nn.Module):
                     gp_posterior, f1_s, old_stuff, new_scale
                 )
 
+                if global_training_logits_only:
+                    return gm_warp_or_cls
                 if self.embedding_decoder.is_classifier:
                     flow = cls_to_flow_refine(
                         gm_warp_or_cls,
@@ -585,13 +596,25 @@ class RegressionMatcher(nn.Module):
     def extract_backbone_features(self, batch, batched=True, upsample=False):
         x_q = batch["im_A"]
         x_s = batch["im_B"]
+        cache_keys = batch.get("dino_cache_keys")
         if batched:
             X = torch.cat((x_q, x_s), dim=0)
-            feature_pyramid = self.encoder(X, upsample=upsample)
+            if cache_keys is None:
+                feature_pyramid = self.encoder(X, upsample=upsample)
+            else:
+                feature_pyramid = self.encoder(
+                    X, upsample=upsample,
+                    dino_cache_keys=list(cache_keys) + [None] * len(x_s),
+                )
         else:
+            if cache_keys is None:
+                query_features = self.encoder(x_q, upsample=upsample)
+            else:
+                query_features = self.encoder(
+                    x_q, upsample=upsample, dino_cache_keys=cache_keys,
+                )
             feature_pyramid = (
-                self.encoder(x_q, upsample=upsample),
-                self.encoder(x_s, upsample=upsample),
+                query_features, self.encoder(x_s, upsample=upsample),
             )
         return feature_pyramid
 
@@ -600,7 +623,16 @@ class RegressionMatcher(nn.Module):
         matches,
         certainty,
         num=10000,
+        *,
+        return_raw_certainty=False,
+        return_indices=False,
     ):
+        """Preserve legacy sampling; optional confidence is the original prob.
+
+        Returned indices always index the original matches.reshape(-1,4).
+        Neither optional return changes sampling probabilities or RNG usage.
+        """
+        raw_certainty = certainty.reshape(-1) if return_raw_certainty else None
         if "threshold" in self.sample_mode:
             upper_thresh = self.sample_thresh
             certainty = certainty.clone()
@@ -617,7 +649,9 @@ class RegressionMatcher(nn.Module):
         )
         good_matches, good_certainty = matches[good_samples], certainty[good_samples]
         if "balanced" not in self.sample_mode:
-            return good_matches, good_certainty
+            confidence = raw_certainty[good_samples] if return_raw_certainty else good_certainty
+            result = (good_matches, confidence)
+            return result + (good_samples,) if return_indices else result
         density = kde(good_matches, std=0.1)
         p = 1 / (density + 1)
         p[density < 10] = (
@@ -626,9 +660,12 @@ class RegressionMatcher(nn.Module):
         balanced_samples = torch.multinomial(
             p, num_samples=min(num, len(good_certainty)), replacement=False
         )
-        return good_matches[balanced_samples], good_certainty[balanced_samples]
+        indices = good_samples[balanced_samples]
+        confidence = raw_certainty[indices] if return_raw_certainty else good_certainty[balanced_samples]
+        result = (good_matches[balanced_samples], confidence)
+        return result + (indices,) if return_indices else result
 
-    def forward(self, batch, batched=True, upsample=False, scale_factor=1):
+    def forward(self, batch, batched=True, upsample=False, scale_factor=1, return_global_training_features=False):
         feature_pyramid = self.extract_backbone_features(
             batch, batched=batched, upsample=upsample
         )
@@ -649,6 +686,10 @@ class RegressionMatcher(nn.Module):
             scale_factor=scale_factor,
         )
 
+        if return_global_training_features:
+            if not self.training or upsample:
+                raise ValueError("Global training features are only available for training")
+            return corresps, f_q_pyramid[16], f_s_pyramid[16]
         return corresps
 
     def forward_symmetric(self, batch, batched=True, upsample=False, scale_factor=1):
@@ -982,7 +1023,7 @@ class RegressionMatcher(nn.Module):
             white_im = torch.ones((H, W), device=device)
         vis_im = certainty * warp_im + (1 - certainty) * white_im
         if save_path is not None:
-            from romatch.utils import tensor_to_pil
+            from SpaMOMA.romatch.utils import tensor_to_pil
 
             tensor_to_pil(vis_im, unnormalize=unnormalize).save(save_path)
         return vis_im

@@ -4,7 +4,6 @@ from functools import partial
 
 import torch
 import torch.nn as nn
-from loguru import logger
 
 from SpaMOMA.romatch.models.encoders import CNNandDinov2
 from SpaMOMA.romatch.models.matcher import (
@@ -14,19 +13,11 @@ from SpaMOMA.romatch.models.matcher import (
     Decoder,
     RegressionMatcher,
 )
-from SpaMOMA.romatch.models.tiny import TinyRoMa
-from SpaMOMA.romatch.models.transformer import Block, MemEffAttention, TransformerDecoder
-
-
-def tiny_roma_v1_model(
-    weights=None, freeze_xfeat=False, exact_softmax=False, xfeat=None
-):
-    model = TinyRoMa(
-        xfeat=xfeat, freeze_xfeat=freeze_xfeat, exact_softmax=exact_softmax
-    )
-    if weights is not None:
-        model.load_state_dict(weights)
-    return model
+from SpaMOMA.romatch.models.transformer import (
+    Block,
+    MemEffAttention,
+    TransformerDecoder,
+)
 
 
 def roma_model(
@@ -41,12 +32,14 @@ def roma_model(
     upsample_res=None,
     sample_thresh=0.05,
     sample_mode="threshold_balanced",
-    attenuate_cert = True,
+    attenuate_cert=True,
     **kwargs,
 ):
     if sys.platform != "linux":
         use_custom_corr = False
-        warnings.warn("Local correlation is not supported on non-Linux platforms, setting use_custom_corr to False")
+        warnings.warn(
+            "Local correlation is not supported on non-Linux platforms, setting use_custom_corr to False"
+        )
     if isinstance(resolution, int):
         resolution = (resolution, resolution)
     if isinstance(upsample_res, int):
@@ -58,13 +51,11 @@ def roma_model(
     assert resolution[0] % 14 == 0, "Needs to be multiple of 14 for backbone"
     assert resolution[1] % 14 == 0, "Needs to be multiple of 14 for backbone"
 
-    # logger.info(
-    #     f"Using coarse resolution {resolution}, and upsample res {upsample_res}"
-    # )
-
     if sys.platform != "linux":
         use_custom_corr = False
-        warnings.warn("Local correlation is not supported on non-Linux platforms, setting use_custom_corr to False")
+        warnings.warn(
+            "Local correlation is not supported on non-Linux platforms, setting use_custom_corr to False"
+        )
     warnings.filterwarnings(
         "ignore", category=UserWarning, message="TypedStorage is deprecated"
     )
@@ -187,7 +178,7 @@ def roma_model(
         amp_dtype=amp_dtype,
     )
     h, w = resolution
-    
+
     matcher = RegressionMatcher(
         encoder,
         decoder,

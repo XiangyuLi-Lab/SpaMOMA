@@ -1,13 +1,5 @@
-import os
 import torch
-from argparse import ArgumentParser
-from warnings import warn
 from torch import nn
-from torch.utils.data import ConcatDataset
-import torch.distributed as dist
-from torch.nn.parallel import DistributedDataParallel as DDP
-import json
-import wandb
 
 from ..romatch.models.matcher import *
 from ..romatch.models.transformer import Block, TransformerDecoder, MemEffAttention
@@ -15,7 +7,7 @@ from ..romatch.models.encoders import *
 
 resolutions = {"low":(448, 448), "medium":(14*8*5, 14*8*5), "high":(14*8*6, 14*8*6)}
 
-def get_model(pretrained_backbone=True, resolution = "medium", **kwargs):
+def get_model(pretrained_backbone=True, resolution="medium", dinov2_weights=None, use_custom_corr="auto", **kwargs):
     import warnings
     warnings.filterwarnings('ignore', category=UserWarning, message='TypedStorage is deprecated')
     gp_dim = 512
@@ -50,6 +42,7 @@ def get_model(pretrained_backbone=True, resolution = "medium", **kwargs):
                 corr_in_other = True,
                 amp = True,
                 disable_local_corr_grad = disable_local_corr_grad,
+                use_custom_corr=use_custom_corr,
                 bn_momentum = 0.01,
             ),
             "8": ConvRefiner(
@@ -65,6 +58,7 @@ def get_model(pretrained_backbone=True, resolution = "medium", **kwargs):
                 corr_in_other = True,
                 amp = True,
                 disable_local_corr_grad = disable_local_corr_grad,
+                use_custom_corr=use_custom_corr,
                 bn_momentum = 0.01,
             ),
             "4": ConvRefiner(
@@ -80,6 +74,7 @@ def get_model(pretrained_backbone=True, resolution = "medium", **kwargs):
                 corr_in_other = True,
                 amp = True,
                 disable_local_corr_grad = disable_local_corr_grad,
+                use_custom_corr=use_custom_corr,
                 bn_momentum = 0.01,
             ),
             "2": ConvRefiner(
@@ -93,6 +88,7 @@ def get_model(pretrained_backbone=True, resolution = "medium", **kwargs):
                 displacement_emb_dim=16,
                 amp = True,
                 disable_local_corr_grad = disable_local_corr_grad,
+                use_custom_corr=use_custom_corr,
                 bn_momentum = 0.01,
             ),
             "1": ConvRefiner(
@@ -106,6 +102,7 @@ def get_model(pretrained_backbone=True, resolution = "medium", **kwargs):
                 displacement_emb_dim = 6,
                 amp = True,
                 disable_local_corr_grad = disable_local_corr_grad,
+                use_custom_corr=use_custom_corr,
                 bn_momentum = 0.01,
             ),
         }
@@ -154,6 +151,7 @@ def get_model(pretrained_backbone=True, resolution = "medium", **kwargs):
             pretrained=pretrained_backbone,
             amp = True),
         amp = True,
+        dinov2_weights=dinov2_weights,
         # use_vgg = True,
     )
     matcher = RegressionMatcher(encoder, decoder, h=h, w=w,**kwargs)

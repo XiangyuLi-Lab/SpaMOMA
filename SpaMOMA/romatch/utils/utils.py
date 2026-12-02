@@ -1,4 +1,6 @@
 import warnings
+from contextlib import contextmanager
+from contextvars import ContextVar
 import numpy as np
 import cv2
 import math
@@ -636,7 +638,45 @@ def get_grid(b, h, w, device):
     return grid
 
 
+# Default remains the historical training/validation contract.  Only the
+# public Roma adapter opts into the strict inference contract around net.match.
+_STRICT_INFERENCE_AUTOCAST = ContextVar("spamoma_strict_inference_autocast", default=False)
+
+
+@contextmanager
+def strict_inference_autocast():
+    """Use the E1 inference policy in this execution context, then restore it.
+
+    Direct RegressionMatcher training and its model.eval validation stay on the
+    legacy path. No model attributes, backend settings, or RNG state are changed.
+    Nested contexts and exceptions restore the caller's previous policy.
+    """
+    token = _STRICT_INFERENCE_AUTOCAST.set(True)
+    try:
+        yield
+    finally:
+        _STRICT_INFERENCE_AUTOCAST.reset(token)
+
+
+def _strict_inference_autocast_params(device=None, enabled=False, dtype=None):
+    if device is None:
+        autocast_device = "cuda" if torch.cuda.is_available() else "cpu"
+    else:
+        autocast_device = str(device).split(":")[0]
+    out_dtype = dtype if dtype is not None else (
+        torch.float16 if autocast_device == "cuda" else torch.bfloat16)
+    if autocast_device == "cuda":
+        # Respect the caller's switch. FP32 is a full-precision request, not
+        # an autocast target; silently enabling the old FP16 default violates it.
+        autocast_enabled = bool(enabled) and out_dtype in (torch.float16, torch.bfloat16)
+        return autocast_device, autocast_enabled, out_dtype
+    # Preserve the existing conservative CPU/MPS fallback. This patch does not
+    # introduce CPU reduced-precision support for the full RoMa pipeline.
+    return "cpu", False, out_dtype
+
 def get_autocast_params(device=None, enabled=False, dtype=None):
+    if _STRICT_INFERENCE_AUTOCAST.get():
+        return _strict_inference_autocast_params(device, enabled, dtype)
     if device is None:
         autocast_device = "cuda" if torch.cuda.is_available() else "cpu"
     else:

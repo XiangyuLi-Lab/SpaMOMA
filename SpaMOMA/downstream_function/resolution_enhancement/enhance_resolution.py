@@ -163,17 +163,6 @@ def he_tissue_segmentation_with_internal_bg(
 
 
 
-def scale_contour(cnt, scale):
-    M = cv2.moments(cnt)
-    if M['m00'] == 0:  
-        return cnt
-    cx = int(M['m10']/M['m00'])
-    cy = int(M['m01']/M['m00'])
-    cnt_norm = cnt - [cx, cy]
-    cnt_scaled = cnt_norm * scale
-    cnt_scaled = cnt_scaled + [cx, cy]
-    cnt_scaled = cnt_scaled.astype(np.int32)
-    return cnt_scaled
 
 
 def load_he_embedding_model(pretrained=True):
@@ -341,8 +330,9 @@ def imputation(img, raw, cnt, hole_cnts, genes, res=10,  k=4, num_nbs=4, patch_s
 
     
     known_adata = raw[:, raw.var.index.isin(genes)]
-    known_adata.obs["x"] = known_adata.obs["pixel_col"]  
-    known_adata.obs["y"] = known_adata.obs["pixel_row"]  
+    # Patch extraction indexes arrays as (row, column).
+    known_adata.obs["x"] = known_adata.obs["pixel_row"]
+    known_adata.obs["y"] = known_adata.obs["pixel_col"]
     
     known_valid_idx = [
         i for i in known_adata.obs.index
@@ -417,27 +407,26 @@ def enhance_resolution(counts,img_path,pseudo_spot_size=10,weight_decay=4,n_neig
     counts=counts_denoise.copy()
 
     img = cv2.imread(img_path)
-    resize_factor=1000/np.min(img.shape[0:2])
-    resize_width=int(img.shape[1]*resize_factor)
-    resize_height=int(img.shape[0]*resize_factor)
+    if img is None:
+        raise FileNotFoundError(f"Failed to read H&E image: {img_path}")
     counts.var_names_make_unique()
     counts.raw=counts
     if issparse(counts.X):
         counts.X=counts.X.todense()
 
-    counts.obs['pixel_col']=counts.obsm['aligned_spatial'][:,1]
-    counts.obs['pixel_row']=counts.obsm['aligned_spatial'][:,0]
-    counts.obs['array_x']=counts.obs['array_row'].copy()
-    counts.obs['array_y']=counts.obs['array_col'].copy()
+    coordinates = np.asarray(counts.obsm['aligned_spatial'])
+    counts.obs['pixel_col'] = coordinates[:, 0]
+    counts.obs['pixel_row'] = coordinates[:, 1]
 
     img_height = img.shape[0]  
     img_width = img.shape[1]  
 
     valid_mask = (
-        (counts.obs['pixel_row'] >= 0) & 
-        (counts.obs['pixel_row'] <= img_height) & 
-        (counts.obs['pixel_col'] >= 0) & 
-        (counts.obs['pixel_col'] <= img_width)
+        np.isfinite(coordinates[:, :2]).all(axis=1) &
+        (counts.obs['pixel_row'] >= 0) &
+        (counts.obs['pixel_row'] < img_height) &
+        (counts.obs['pixel_col'] >= 0) &
+        (counts.obs['pixel_col'] < img_width)
     )
 
     counts = counts[valid_mask].copy()
@@ -475,8 +464,8 @@ def enhance_resolution(counts,img_path,pseudo_spot_size=10,weight_decay=4,n_neig
 
     print(f"Final enhanced data dimensions: {enhanced_exp_adata.shape}")
     enhanced_exp_adata.obsm['spatial']=enhanced_exp_adata.obs[['y','x']].values
-    enhanced_exp_adata.obs['col']=enhanced_exp_adata.obs['x']
-    enhanced_exp_adata.obs['row']=enhanced_exp_adata.obs['y']
+    enhanced_exp_adata.obs['col']=enhanced_exp_adata.obs['y']
+    enhanced_exp_adata.obs['row']=enhanced_exp_adata.obs['x']
     enhanced_exp_adata.obs_names=enhanced_exp_adata.obs['x'].astype(str)+'_'+enhanced_exp_adata.obs['y'].astype(str)
     embedding_matrix = np.vstack(enhanced_exp_adata.obs['embedding'].values)
     enhanced_exp_adata.obsm['HE_embedding'] = embedding_matrix

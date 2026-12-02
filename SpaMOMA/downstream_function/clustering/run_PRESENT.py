@@ -25,71 +25,11 @@ def convert_to_non_negative_int(adata):
     return adata
 
 
-def run_PRESENT(adata1,modality1,adata2,modality2):
-    
-    import torch
-    import random
-    # save current random seed
-    np_seed_state = np.random.get_state()
-    random_seed_state = random.getstate()
-    torch_seed_state = torch.get_rng_state()
-    if torch.cuda.is_available():
-        torch_cuda_seed_state = torch.cuda.get_rng_state_all()
-    
-
-    from .PRESENT import PRESENT_function
-    
-    random.seed(0)
-    np.random.seed(0)
-    torch.manual_seed(0)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed(0)
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
-    
-    if modality1=='rna' or modality1=='gene_activity_score':
-        adata_rna=adata1
-        adata_rna = convert_to_non_negative_int(adata_rna)
-    elif modality1=='peak':
-        adata_atac=adata1
-        adata_atac = convert_to_non_negative_int(adata_atac)
-    elif modality1=='protein':
-        adata_adt=adata1
-        
-    if modality2=='rna' or modality2=='gene_activity_score':
-        adata_rna=adata2
-        adata_rna = convert_to_non_negative_int(adata_rna)
-    elif modality2=='peak':
-        adata_atac=adata2
-        adata_atac = convert_to_non_negative_int(adata_atac)
-    elif modality2=='protein':
-        adata_adt=adata2
-        
-
-    if {modality1,modality2}=={'rna','peak'} or {modality1,modality2}=={'gene_activity_score','peak'}:
-        adata = PRESENT_function(
-            spatial_key='spatial',
-            adata_rna = adata_rna,
-            adata_atac = adata_atac
-        )
-    elif {modality1,modality2}=={'rna','protein'}:
-        adata = PRESENT_function(
-            spatial_key='spatial',
-            adata_rna = adata_rna,
-            adata_adt = adata_adt
-        )
-        
-    # restore previous random seed
-    np.random.set_state(np_seed_state)
-    random.setstate(random_seed_state)
-    torch.set_rng_state(torch_seed_state)
-    if torch.cuda.is_available():
-        torch.cuda.set_rng_state_all(torch_cuda_seed_state)
-
-    return adata
 
 def run_PRESENT(adata1,modality1,adata2,modality2):
     print('************ running PRESENT ***************')
+    modality1 = 'rna' if modality1 == 'gene_activity_score' else modality1
+    modality2 = 'rna' if modality2 == 'gene_activity_score' else modality2
     
     import torch
     import random
@@ -175,16 +115,21 @@ def run_PRESENT_multiple_slices(multiple_slices_dict,batch_key='batch',spatial_k
     for sample_id in multiple_slices_dict.keys():
         adata_dict_one_sample=multiple_slices_dict[sample_id]
 
-        adata_overlap1=adata_dict_one_sample[f"{modality1}_overlap"]
+        # Label transfer identifies slices by dictionary key, not historical batch labels.
+        adata_overlap1=adata_dict_one_sample[f"{modality1}_overlap"].copy()
+        adata_overlap1.obs[batch_key] = sample_id
         adata_overlap1=convert_to_non_negative_int(adata_overlap1)
         adata_omics1_list.append(adata_overlap1)
         
-        adata_overlap2=adata_dict_one_sample[f"{modality2}_overlap"]
+        adata_overlap2=adata_dict_one_sample[f"{modality2}_overlap"].copy()
+        adata_overlap2.obs[batch_key] = sample_id
         adata_overlap2=convert_to_non_negative_int(adata_overlap2)
         adata_omics2_list.append(adata_overlap2)
         
     adata_omics1=ad.concat(adata_omics1_list)
     adata_omics2=ad.concat(adata_omics2_list)
+    modality1 = 'rna' if modality1 == 'gene_activity_score' else modality1
+    modality2 = 'rna' if modality2 == 'gene_activity_score' else modality2
     
     if modality1=='rna' or modality1=='gene_activity_score':
         adata_rna=adata_omics1

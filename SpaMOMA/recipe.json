@@ -1,0 +1,235 @@
+{
+  "name": "teacher_reverse_quality120",
+  "stages": {
+    "coarse": {
+      "epochs": 100,
+      "batch_size": 4,
+      "epoch_angle_config": [
+        {
+          "start": 0,
+          "end": 9,
+          "angles": [
+            0,
+            45,
+            0,
+            45
+          ]
+        },
+        {
+          "start": 10,
+          "end": 19,
+          "angles": [
+            0,
+            45,
+            90,
+            0,
+            45,
+            90
+          ]
+        },
+        {
+          "start": 20,
+          "end": 29,
+          "angles": [
+            0,
+            45,
+            90,
+            135,
+            180,
+            0,
+            45,
+            90,
+            135,
+            180
+          ]
+        },
+        {
+          "start": 30,
+          "end": 39,
+          "angles": [
+            0,
+            45,
+            90,
+            135,
+            180,
+            225,
+            0,
+            45,
+            90,
+            135,
+            180,
+            225
+          ]
+        },
+        {
+          "start": 40,
+          "end": 49,
+          "angles": [
+            0,
+            45,
+            90,
+            135,
+            180,
+            225,
+            270,
+            0,
+            45,
+            90,
+            135,
+            180,
+            225,
+            270
+          ]
+        },
+        {
+          "start": 50,
+          "end": 99,
+          "angles": [
+            0,
+            45,
+            90,
+            135,
+            180,
+            225,
+            270,
+            315,
+            0,
+            45,
+            90,
+            135,
+            180,
+            225,
+            270,
+            315
+          ]
+        }
+      ],
+      "checkpoint_save_step": 10,
+      "angle_jitter": 10,
+      "flip_prob": 0.5,
+      "use_color_aug": true,
+      "use_channel_shuffle": true,
+      "bn_layers_eval": true,
+      "seed": 42,
+      "learning_rate": 3e-06,
+      "freeze_cnn": false,
+      "num_workers": 4,
+      "amp_dtype": "bf16",
+      "validation_every": 10,
+      "validation_samples": 16,
+      "validation_seed": 1042,
+      "gradient_clip": 1.0,
+      "lr_decay_steps": 200,
+      "lr_decay_gamma": 0.5,
+      "min_learning_rate": 1e-06,
+      "patience": null,
+      "mask_background": true,
+      "preservation_validation": true,
+      "preservation_tolerance_px": 0.25,
+      "background_min_variance": 0.0001,
+      "foreground_white_threshold": 0.97,
+      "foreground_black_threshold": 0.03,
+      "min_epochs": 60,
+      "validation_angles": [
+        0,
+        45,
+        90,
+        135,
+        180,
+        225,
+        270,
+        315
+      ],
+      "cnn_lr": 1.5e-07,
+      "decoder_lr": 3e-06,
+      "support_signed_palette": true,
+      "independent_viewports": true,
+      "white_augmentation_padding": true,
+      "regional_weight": 0.5,
+      "spread_weight": 0.15,
+      "clean_teacher_weight": 0.3,
+      "lr_floor_schedule": [
+        [
+          0,
+          1e-06
+        ],
+        [
+          630,
+          0.0
+        ]
+      ],
+      "deterministic": true,
+      "strict_reproducibility": true
+    },
+    "fine": {
+      "epochs": 120,
+      "batch_size": 4,
+      "epoch_angle_config": [
+        {
+          "start": 0,
+          "end": 119,
+          "angles": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "checkpoint_save_step": 10,
+      "angle_jitter": 5,
+      "flip_prob": 0.0,
+      "use_color_aug": true,
+      "use_channel_shuffle": true,
+      "bn_layers_eval": true,
+      "seed": 43,
+      "learning_rate": 3e-06,
+      "freeze_cnn": false,
+      "num_workers": 4,
+      "amp_dtype": "bf16",
+      "validation_every": 10,
+      "validation_samples": 16,
+      "validation_seed": 1042,
+      "gradient_clip": 1.0,
+      "lr_decay_steps": 200,
+      "lr_decay_gamma": 0.5,
+      "min_learning_rate": 1e-06,
+      "patience": null,
+      "mask_background": true,
+      "preservation_validation": true,
+      "preservation_tolerance_px": 0.25,
+      "background_min_variance": 0.0001,
+      "foreground_white_threshold": 0.97,
+      "foreground_black_threshold": 0.03,
+      "min_epochs": 120,
+      "validation_angles": [
+        0
+      ],
+      "cnn_lr": 1.5e-07,
+      "decoder_lr": 3e-06,
+      "white_augmentation_padding": true,
+      "independent_viewports": true,
+      "support_signed_palette": true,
+      "deterministic": true,
+      "strict_reproducibility": true,
+      "quality_weight": 0.75
+    }
+  },
+  "alignment": {
+    "image_evidence": true,
+    "image_evidence_max_size": 512,
+    "dense_reselection": true,
+    "coarse_pose_search": true,
+    "cycle_max_fraction": null,
+    "cycle_weight_scale": 0.1,
+    "save_dense": false,
+    "image_score_weight": 0.5,
+    "coarse_image_evidence": false,
+    "fine_image_evidence": true,
+    "selection_mode": "spatial_balanced",
+    "max_keypoints": 4096,
+    "coarse_moment_search": true,
+    "coarse_moment_topk": 2,
+    "adaptive_cycle_filter": true
+  }
+}

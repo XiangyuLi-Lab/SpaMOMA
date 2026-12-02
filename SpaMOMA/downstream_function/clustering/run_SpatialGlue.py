@@ -58,7 +58,7 @@ def run_SpatialGlue(adata1,modality1,adata2,modality2,data_type):
     adata1.obsm['spatial']=adata1.obsm['aligned_spatial'].copy()
     adata2.obsm['spatial']=adata2.obsm['aligned_spatial'].copy()
     
-    if modality1=='rna':
+    if modality1 in ['rna', 'gene_activity_score']:
         adata_omics1=adata1.copy()
         adata_omics2=adata2.copy()
     else:

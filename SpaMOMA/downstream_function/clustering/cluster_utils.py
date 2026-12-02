@@ -152,8 +152,6 @@ def consensus_vote_from_existing(
 
 
 
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import cross_val_score, StratifiedKFold
 from sklearn.metrics import accuracy_score
 from sklearn.impute import SimpleImputer
 from sklearn.decomposition import PCA
@@ -229,7 +227,8 @@ def domain_label_transfer(
     full_adata,             # overlap+non-overlap region (full region)
     joint_cluster_adata,    # overlap region with PRESENT cluster (multiple batches)
     domain_key='LeidenClusters',
-    seed=0
+    seed=0,
+    batch_key='batch'
 ):
     """
     Transfer domain labels from overlapping regions to non-overlapping regions using machine learning.
@@ -246,6 +245,8 @@ def domain_label_transfer(
         Column name for cluster/domain labels (default: "LeidenClusters")
     seed : int, optional
         Random seed for reproducibility (default: 0)
+    batch_key : str, optional
+        Column containing slice identifiers in the joint data (default: "batch")
     
     Returns
     -------
@@ -259,7 +260,7 @@ def domain_label_transfer(
     """
 
     print(f"\n========== Processing batch: {batch_id} ==========")
-    joint_batch_adata = joint_cluster_adata[joint_cluster_adata.obs['batch'] == batch_id].copy()
+    joint_batch_adata = joint_cluster_adata[joint_cluster_adata.obs[batch_key] == batch_id].copy()
     full_adata.obs[domain_key] = np.nan
     full_adata.obs.loc[joint_batch_adata.obs_names, domain_key] = joint_batch_adata.obs[domain_key].values
     
@@ -273,10 +274,15 @@ def domain_label_transfer(
     train_mask = train_mask & full_adata.obs[domain_key].notna()
     if sum(train_mask) == 0:
         raise ValueError(f"Batch {batch_id} has no valid training samples (overlap=True and with labels)")
+    if not predict_mask.any():
+        return full_adata
     
     le = LabelEncoder()
     y_train_str = full_adata.obs[domain_key][train_mask].astype(str).values
     y_train = le.fit_transform(y_train_str)
+    if len(le.classes_) == 1:
+        full_adata.obs.loc[predict_mask, domain_key] = le.classes_[0]
+        return full_adata
     
     X_raw = full_adata.X[train_mask]
     X_train = X_raw.toarray() if sp.issparse(X_raw) else X_raw.copy()
@@ -288,7 +294,9 @@ def domain_label_transfer(
     X_train_processed = scaler.fit_transform(imputer.fit_transform(X_train))
     X_predict_processed = scaler.transform(imputer.transform(X_predict))
     
-    pca = PCA(n_components=50 if full_adata.n_vars>50 else full_adata.n_vars-1, random_state=seed)
+    requested_components = 50 if full_adata.n_vars > 50 else max(1, full_adata.n_vars - 1)
+    n_components = min(requested_components, X_train_processed.shape[1], X_train_processed.shape[0])
+    pca = PCA(n_components=n_components, random_state=seed)
     X_train_pca = pca.fit_transform(X_train_processed)
     X_predict_pca = pca.transform(X_predict_processed)
 
@@ -306,8 +314,6 @@ def domain_label_transfer(
         verbosity=0
     )
     
-    cv_scores = cross_val_score(clf, X_train_pca, y_train, cv=3, scoring='accuracy')
-
     # Train full model and predict
     clf.fit(X_train_pca, y_train)
     y_pred_encoded = clf.predict(X_predict_pca)
